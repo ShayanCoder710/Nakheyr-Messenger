@@ -334,7 +334,7 @@ function firstUrl(s) {
 function lpSkeleton(u) {
   let dom = '';
   try { dom = new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
-  return `<div class="lp" data-lp="${esc(u)}"><a class="lp-body" href="${esc(u)}" target="_blank" rel="noopener"><div class="lp-info"><b>${esc(dom)}</b><span class="lp-spin"></span></div></a></div>`;
+  return `<div class="lp" data-lp="${esc(u)}"><a class="lp-body" href="${esc(u)}" target="_blank" rel="noopener"><div class="lp-skel"></div><div class="lp-info"><b>${esc(dom)}</b><span class="lp-spin"></span></div></a></div>`;
 }
 const LP_BUSY = new Set();
 function fillLinkPreview(c) {
@@ -343,10 +343,12 @@ function fillLinkPreview(c) {
   LP_BUSY.add(u);
   fetch('/api/link-preview?url=' + encodeURIComponent(u)).then(r => r.json()).then(j => {
     if (!j || !j.ok || (!j.title && !j.image)) { c.remove(); return; }
-    const img = j.image ? `<img class="lp-img" src="${esc(j.image)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+    const img = j.image ? `<img class="lp-img" src="${esc(j.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
     c.querySelector('.lp-body').innerHTML = img
-      + `<div class="lp-info">${j.title ? '<b>' + esc(j.title) + '</b>' : ''}`
-      + `<small>${esc(domHostOf(u))}</small>${j.desc ? '<p>' + esc(j.desc) + '</p>' : ''}</div>`;
+      + '<div class="lp-info">'
+      + (j.title ? '<b>' + esc(j.title) + '</b>' : '')
+      + (j.desc ? '<p>' + esc(j.desc) + '</p>' : '')
+      + `<small>${bi('globe')}<span>${esc(domHostOf(u))}</span></small></div>`;
     c.dataset.done = '1';
   }).catch(() => { c.remove(); }).finally(() => { LP_BUSY.delete(u); });
 }
