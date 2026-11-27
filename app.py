@@ -3,9 +3,11 @@ import re
 import json
 import time
 import hmac
+import sys
 import shutil
 import secrets
 import socket
+import gzip
 import threading
 import ipaddress
 import urllib.parse
@@ -2184,6 +2186,27 @@ def api_messages(chat_id):
 
 _LINK_PREVIEWS = {}
 _LINK_PREVIEW_TTL = 600
+_LINK_FAILS = {}
+
+
+class _SafeRedirector(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        p = urllib.parse.urlparse(newurl)
+        if p.scheme not in ('http', 'https') or not p.hostname:
+            return None
+        host = p.hostname.lower()
+        if host == 'localhost' or host.endswith('.local'):
+            return None
+        try:
+            ip = ipaddress.ip_address(socket.gethostbyname(host))
+        except (socket.gaierror, ValueError, OSError):
+            return None
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_LINK_OPENER = urllib.request.build_opener(_SafeRedirector())
 
 
 class _OgParser(HTMLParser):
@@ -2257,16 +2280,26 @@ def api_link_preview():
     hit = _LINK_PREVIEWS.get(u)
     if hit and now - hit[0] < _LINK_PREVIEW_TTL:
         return jsonify(ok=True, **hit[1])
+    if now - _LINK_FAILS.get(u, 0) < 20:
+        return jsonify(ok=False)
     try:
-        req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (compatible; Nakheyr/1.0)'})
-        with urllib.request.urlopen(req, timeout=6) as r:
+        req = urllib.request.Request(u, headers={
+            'User-Agent': 'Mozilla/5.0 (compatible; Nakheyr/1.0)',
+            'Accept-Encoding': 'gzip',
+        })
+        with _LINK_OPENER.open(req, timeout=6) as r:
             raw = r.read(400000)
+            if (r.headers.get('Content-Encoding') or '').lower() == 'gzip':
+                raw = gzip.decompress(raw)
         meta = _link_preview_meta(raw, u)
         _LINK_PREVIEWS[u] = (now, meta)
         if len(_LINK_PREVIEWS) > 300:
             _LINK_PREVIEWS.pop(next(iter(_LINK_PREVIEWS)))
         return jsonify(ok=True, **meta)
     except Exception:
+        _LINK_FAILS[u] = now
+        if len(_LINK_FAILS) > 300:
+            _LINK_FAILS.pop(next(iter(_LINK_FAILS)))
         return jsonify(ok=False)
 
 

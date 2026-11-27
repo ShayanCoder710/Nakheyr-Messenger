@@ -336,21 +336,42 @@ function lpSkeleton(u) {
   try { dom = new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
   return `<div class="lp" data-lp="${esc(u)}"><a class="lp-body" href="${esc(u)}" target="_blank" rel="noopener"><div class="lp-skel"></div><div class="lp-info"><b>${esc(dom)}</b><span class="lp-spin"></span></div></a></div>`;
 }
-const LP_BUSY = new Set();
+const LP_REQ = new Map();
+function lpFetch(u) {
+  let p = LP_REQ.get(u);
+  if (!p) {
+    p = fetch('/api/link-preview?url=' + encodeURIComponent(u)).then(r => r.json())
+      .then(j => { LP_REQ.delete(u); return j; })
+      .catch(err => { LP_REQ.delete(u); throw err; });
+    LP_REQ.set(u, p);
+    setTimeout(() => LP_REQ.delete(u), 120000);
+  }
+  return p;
+}
 function fillLinkPreview(c) {
   const u = c.dataset.lp;
-  if (LP_BUSY.has(u) || c.dataset.done) return;
-  LP_BUSY.add(u);
-  fetch('/api/link-preview?url=' + encodeURIComponent(u)).then(r => r.json()).then(j => {
-    if (!j || !j.ok || (!j.title && !j.image)) { c.remove(); return; }
-    const img = j.image ? `<img class="lp-img" src="${esc(j.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
-    c.querySelector('.lp-body').innerHTML = img
-      + '<div class="lp-info">'
-      + (j.title ? '<b>' + esc(j.title) + '</b>' : '')
-      + (j.desc ? '<p>' + esc(j.desc) + '</p>' : '')
-      + `<small>${bi('globe')}<span>${esc(domHostOf(u))}</span></small></div>`;
-    c.dataset.done = '1';
-  }).catch(() => { c.remove(); }).finally(() => { LP_BUSY.delete(u); });
+  if (c.dataset.done) return;
+  const attempt = n => {
+    lpFetch(u).then(j => {
+      if (!j || !j.ok || (!j.title && !j.image)) {
+        if (n === 0 && document.contains(c)) {
+          LP_REQ.delete(u);
+          setTimeout(() => { if (!c.dataset.done && document.contains(c)) attempt(1); }, 12000);
+        } else {
+          c.remove();
+        }
+        return;
+      }
+      const img = j.image ? `<img class="lp-img" src="${esc(j.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+      c.querySelector('.lp-body').innerHTML = img
+        + '<div class="lp-info">'
+        + (j.title ? '<b>' + esc(j.title) + '</b>' : '')
+        + (j.desc ? '<p>' + esc(j.desc) + '</p>' : '')
+        + `<small>${bi('globe')}<span>${esc(domHostOf(u))}</span></small></div>`;
+      c.dataset.done = '1';
+    }).catch(() => { c.remove(); });
+  };
+  attempt(0);
 }
 function domHostOf(u) {
   try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; }
