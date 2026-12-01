@@ -485,7 +485,7 @@ function renderMsg(m) {
           ${pinTag}
           <span>${fmtTime(m.created_at)}</span>
           ${m.is_edited ? '<span class="edited">ویرایش شده</span>' : ''}
-          ${mine ? `<span class="ticks${seen ? ' seen' : ''}" data-mid="${m.id}">${tickIcon(seen)}</span>` : ''}
+          ${mine ? (m.failed ? `<span class="ticks failed" data-mid="${m.id}" title="ارسال نشد — بزن تا دوباره بفرستد">${bi('exclamation-triangle')}</span><span class="send-fail">ارسال نشد</span>` : `<span class="ticks${seen ? ' seen' : ''}" data-mid="${m.id}">${tickIcon(seen)}</span>`) : ''}
         </div>
         <div class="reactions" data-mid="${m.id}">${reactionChips(m)}</div>
       </div>
@@ -2288,11 +2288,17 @@ document.addEventListener('click', e => {
     return;
   }
   const tick = e.target.closest('.m-meta .ticks[data-mid]');
-  if (tick && window.ME.read_receipts !== false) {
-    e.preventDefault();
-    e.stopPropagation();
-    openReaders(+tick.dataset.mid);
-    return;
+  if (tick) {
+    if (tick.classList.contains('failed')) {
+      retryPending(+tick.dataset.mid);
+      return;
+    }
+    if (window.ME.read_receipts !== false) {
+      e.preventDefault();
+      e.stopPropagation();
+      openReaders(+tick.dataset.mid);
+      return;
+    }
   }
   const men = e.target.closest('.mention[data-un]');
   if (men) {
@@ -2424,9 +2430,54 @@ async function sendText(caption) {
       } else {
         if (!pendingFiles.some(f => f.status === 'ready')) flushDraftFor(chatId, '');
       }
-    } else toast(r.error, 'error');
+    } else {
+      failSend(body, item, chatId, text, r.error, caption === undefined);
+    }
+  } catch (_) {
+    failSend(body, item, chatId, text, 'خطای شبکه — ارسال نشد', caption === undefined);
   } finally {
     sending = false;
+  }
+}
+
+const PENDING = new Map();
+function failSend(body, item, chatId, text, err, keepDraft) {
+  const pm = {
+    id: -Date.now(),
+    sender_id: window.ME.id,
+    msg_type: body.msg_type,
+    content: body.content || '',
+    file_path: body.file_path || '',
+    file_name: body.file_name || '',
+    reply_to: body.reply_to || null,
+    pending: true,
+    failed: true,
+    created_at: new Date().toISOString()
+  };
+  PENDING.set(pm.id, { body, chatId });
+  if (currentChat === chatId) appendMsg(pm);
+  else registerMessage(pm);
+  if (keepDraft) flushDraftFor(chatId, text);
+  toast(err || 'ارسال نشد — روی علامت قرمز بزن تا دوباره بفرسته', 'error', { duration: 5000 });
+}
+async function retryPending(tmpId) {
+  const rec = PENDING.get(tmpId);
+  if (!rec) return;
+  PENDING.delete(tmpId);
+  let r = null;
+  try { r = await api('/api/message/send', rec.body); } catch (_) { r = null; }
+  if (r && r.ok) {
+    const outer = document.getElementById('m' + tmpId);
+    if (outer) outer.remove();
+    if (currentChat === rec.chatId) {
+      if (r.wiped) wipeChatDom();
+      appendMsg(r.message);
+    }
+    refreshConvList();
+    toast('پیام ارسال شد');
+  } else {
+    PENDING.set(tmpId, rec);
+    toast(r && r.error ? r.error : 'خطای شبکه — ارسال نشد', 'error');
   }
 }
 
@@ -2493,10 +2544,10 @@ function deleteRow(mid) {
     setTimeout(() => {
       outer.style.transition = 'height .28s cubic-bezier(.3, .7, .3, 1)';
       outer.style.height = '0px';
-      setTimeout(() => outer.remove(), 320);
+      setTimeout(() => { if (!outer._undo) outer.remove(); }, 320);
     }, 240);
   } else {
-    setTimeout(() => outer.remove(), 320);
+    setTimeout(() => { if (!outer._undo) outer.remove(); }, 320);
   }
 }
 
@@ -2634,6 +2685,67 @@ function localDeleteMid(mid) {
   if (m) m.deleted = true;
   deleteRow(mid);
   if ((CD.pins || []).some(p => +p.id === +mid)) loadPinned();
+}
+
+function deleteMsgWithUndo(mid) {
+  const m = (CD.initialMessages || []).find(x => x.id === mid);
+  localDeleteMid(mid);
+  api('/api/message/delete', { message_id: mid }).then(j => {
+    if (!j.ok) { renderAllMessages(); toast(j.error || 'حذف نشد', 'error'); return; }
+    if (m && m.sender_id === window.ME.id) {
+      toast('پیام حذف شد', 'success', {
+        actionLabel: 'لغو شود',
+        duration: 10000,
+        onAction: () => {
+          api('/api/message/restore', { message_id: mid }).then(r => {
+            if (!r.ok) { toast(r.error || 'لغو نشد', 'error'); return; }
+            m.deleted = false;
+            restoreRowMsg(m);
+            toast('حذف لغو شد');
+          });
+        }
+      });
+    }
+  });
+}
+
+function restoreRowMsg(m) {
+  const body = document.getElementById('msgsBody');
+  if (!body) return;
+  const existing = document.getElementById('m' + m.id);
+  if (existing && existing.isConnected) {
+    const row = existing.querySelector('.mrow');
+    if (row) {
+      row.classList.remove('removing');
+      existing._undo = true;
+      existing.style.transition = '';
+      existing.style.height = '';
+      existing.style.overflow = '';
+      return;
+    }
+    existing.innerHTML = renderMsg(m);
+    const nr = existing.querySelector('.mrow');
+    if (nr) { nr.classList.add('msg-in'); setTimeout(() => nr.classList.remove('msg-in'), 430); }
+    return;
+  }
+  const frag = document.createElement('div');
+  frag.innerHTML = `<div id="m${m.id}">${renderMsg(m)}</div>`;
+  const node = frag.firstElementChild;
+  let anchor = null;
+  document.querySelectorAll('#msgsBody .mrow[data-mid]').forEach(r => {
+    const rid = +r.dataset.mid;
+    if (rid > 0 && rid < m.id && (!anchor || rid > (+anchor.dataset.mid))) anchor = r;
+  });
+  if (anchor) {
+    const anchorOuter = document.getElementById('m' + anchor.dataset.mid);
+    if (anchorOuter && anchorOuter.isConnected) anchorOuter.insertAdjacentElement('afterend', node);
+    else body.appendChild(node);
+  } else {
+    body.appendChild(node);
+  }
+  const row = node.querySelector('.mrow');
+  if (row) { row.classList.add('msg-in'); setTimeout(() => row.classList.remove('msg-in'), 430); }
+  scrollToBottom(m.sender_id === window.ME.id);
 }
 
 function syncPinRows(ids) {
@@ -5228,12 +5340,7 @@ function openMsgActions(mid, x, y) {
       if (row) editMessage(mid, row);
     } } : null,
     { label: 'حذف برای من', icon: bi('eye-slash'), danger: true, fn: () => hideForMe(mid) },
-    (mine || window.ME.is_admin) ? { label: 'حذف پیام', icon: bi('trash'), danger: true, fn: () => {
-      localDeleteMid(mid);
-      api('/api/message/delete', { message_id: mid }).then(j => {
-        if (!j.ok) { renderAllMessages(); toast(j.error || 'حذف نشد', 'error'); }
-      });
-    } } : null,
+    (mine || window.ME.is_admin) ? { label: 'حذف پیام', icon: bi('trash'), danger: true, fn: () => deleteMsgWithUndo(mid) } : null,
     (!mine && m.sender_id) ? { label: 'گزارش فرستنده', icon: bi('flag'), danger: true, fn: () => {
       openReport({ id: m.sender_id, display_name: (getMember(m.sender_id) || {}).display_name }, m.id);
     } } : null,
@@ -5342,12 +5449,7 @@ document.addEventListener('contextmenu', e => {
     const mid = +sysRow.dataset.mid;
     const canDel = window.ME.is_admin || CD.role === 'owner' || CD.role === 'admin';
     showCtxMenu(e.clientX, e.clientY, [
-      canDel ? { label: 'حذف پیام', icon: bi('trash'), danger: true, fn: () => {
-        localDeleteMid(mid);
-        api('/api/message/delete', { message_id: mid }).then(j => {
-          if (!j.ok) { renderAllMessages(); toast(j.error || 'حذف نشد', 'error'); }
-        });
-      } } : null,
+      canDel ? { label: 'حذف پیام', icon: bi('trash'), danger: true, fn: () => deleteMsgWithUndo(mid) } : null,
       { label: 'حذف برای من', icon: bi('eye-slash'), danger: true, fn: () => hideForMe(mid) },
     ]);
     return;
@@ -5498,6 +5600,14 @@ S.on('message_deleted', d => {
   if (m) m.deleted = true;
   deleteRow(d.message_id);
   if ((CD.pins || []).some(p => +p.id === +d.message_id)) loadPinned();
+});
+
+S.on('message_restored', d => {
+  if (d.chat_id !== currentChat) return;
+  const m = (CD.initialMessages || []).find(x => x.id === d.message.id);
+  if (m) { Object.assign(m, d.message); m.deleted = false; }
+  else CD.initialMessages.push(d.message);
+  restoreRowMsg(m || d.message);
 });
 
 S.on('chat_cleared', d => {

@@ -76,13 +76,23 @@ window.md = function(src) {
 };
 </script>
 <script>
-window.toast = function(msg, kind) {
+window.toast = function(msg, kind, opts) {
   const wrap = document.getElementById('toastWrap');
   const el = document.createElement('div');
   el.className = 'toast ' + (kind || 'success');
   el.textContent = msg;
+  if (opts && opts.actionLabel) {
+    const b = document.createElement('button');
+    b.className = 'toast-action';
+    b.textContent = opts.actionLabel;
+    b.addEventListener('click', () => {
+      el.remove();
+      if (opts.onAction) opts.onAction();
+    });
+    el.appendChild(b);
+  }
   wrap.appendChild(el);
-  setTimeout(() => el.remove(), 3400);
+  setTimeout(() => el.remove(), (opts && opts.duration) || 3400);
 };
 window.fmtTime = function(iso) {
   if (!iso) return '';

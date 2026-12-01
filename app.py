@@ -1089,10 +1089,27 @@ def api_delete_message():
     if not allowed:
         return jsonify(ok=False, error='دسترسی نداری')
     m.deleted = True
-    m.content = ''
     db.session.commit()
     for mid in chat_member_ids(m.chat_id):
         socketio.emit('message_deleted', {'message_id': m.id}, room=f'user:{mid}')
+    return jsonify(ok=True)
+
+
+@app.route('/api/message/restore', methods=['POST'])
+@require_auth
+def api_restore_message():
+    user = current_user()
+    data = request.get_json(silent=True) or {}
+    m = Message.query.get(int(data.get('message_id') or 0))
+    if not m or m.sender_id != user.id or not m.deleted:
+        return jsonify(ok=False, error='دسترسی نداری')
+    m.deleted = False
+    db.session.commit()
+    for mid in chat_member_ids(m.chat_id):
+        payload = m.to_dict(mid)
+        _attach_polls_to_messages([payload], mid)
+        socketio.emit('message_restored', {'chat_id': m.chat_id, 'message': payload},
+                      room=f'user:{mid}')
     return jsonify(ok=True)
 
 
