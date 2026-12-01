@@ -2687,34 +2687,63 @@ function localDeleteMid(mid) {
   if ((CD.pins || []).some(p => +p.id === +mid)) loadPinned();
 }
 
+function msgOuter(id) {
+  return document.getElementById('m' + id) || document.querySelector(`#msgsBody .mrow[data-mid="${id}"]`);
+}
+
 function deleteMsgWithUndo(mid) {
   const m = (CD.initialMessages || []).find(x => x.id === mid);
   localDeleteMid(mid);
   api('/api/message/delete', { message_id: mid }).then(j => {
     if (!j.ok) { renderAllMessages(); toast(j.error || 'حذف نشد', 'error'); return; }
-    if (m && m.sender_id === window.ME.id) {
-      toast('پیام حذف شد', 'success', {
-        actionLabel: 'لغو شود',
-        duration: 10000,
-        onAction: () => {
-          api('/api/message/restore', { message_id: mid }).then(r => {
-            if (!r.ok) { toast(r.error || 'لغو نشد', 'error'); return; }
-            m.deleted = false;
-            restoreRowMsg(m);
-            toast('حذف لغو شد');
-          });
-        }
-      });
-    }
+    if (m && m.sender_id === window.ME.id) offerUndo(m, mid);
+  });
+}
+
+function offerUndo(m, mid) {
+  const body = document.getElementById('msgsBody');
+  if (!body) return;
+  const pill = document.createElement('div');
+  pill.className = 'undo-pill';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'undo-pill-btn';
+  btn.textContent = 'لغو شود';
+  pill.appendChild(btn);
+  const gone = msgOuter(mid);
+  if (gone && gone.isConnected) {
+    gone.insertAdjacentElement('afterend', pill);
+  } else {
+    let anchor = null;
+    body.querySelectorAll('.mrow[data-mid]').forEach(r => {
+      const rid = +r.dataset.mid;
+      if (rid > 0 && rid < mid && (!anchor || rid > (+anchor.dataset.mid))) anchor = r;
+    });
+    const ao = anchor ? msgOuter(+anchor.dataset.mid) : null;
+    if (ao && ao.isConnected) ao.insertAdjacentElement('afterend', pill);
+    else body.appendChild(pill);
+  }
+  let live = true;
+  const timer = setTimeout(() => { live = false; pill.remove(); }, 10000);
+  btn.addEventListener('click', () => {
+    if (!live) return;
+    live = false;
+    clearTimeout(timer);
+    pill.remove();
+    api('/api/message/restore', { message_id: mid }).then(r => {
+      if (!r.ok) { toast(r.error || 'لغو نشد', 'error'); return; }
+      m.deleted = false;
+      restoreRowMsg(m);
+    });
   });
 }
 
 function restoreRowMsg(m) {
   const body = document.getElementById('msgsBody');
   if (!body) return;
-  const existing = document.getElementById('m' + m.id);
+  const existing = msgOuter(m.id);
   if (existing && existing.isConnected) {
-    const row = existing.querySelector('.mrow');
+    const row = existing.classList.contains('mrow') ? existing : existing.querySelector('.mrow');
     if (row) {
       row.classList.remove('removing');
       existing._undo = true;
@@ -2737,8 +2766,8 @@ function restoreRowMsg(m) {
     if (rid > 0 && rid < m.id && (!anchor || rid > (+anchor.dataset.mid))) anchor = r;
   });
   if (anchor) {
-    const anchorOuter = document.getElementById('m' + anchor.dataset.mid);
-    if (anchorOuter && anchorOuter.isConnected) anchorOuter.insertAdjacentElement('afterend', node);
+    const ao = msgOuter(+anchor.dataset.mid);
+    if (ao && ao.isConnected) ao.insertAdjacentElement('afterend', node);
     else body.appendChild(node);
   } else {
     body.appendChild(node);

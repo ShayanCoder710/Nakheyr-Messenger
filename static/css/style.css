@@ -714,6 +714,13 @@ b, strong { font-weight: 800; }
 .m-meta .ticks.failed { cursor: pointer; }
 .m-meta .ticks.failed .bi-ic { color: var(--red-2); }
 .m-meta .send-fail { font-size: 10px; color: var(--red-2); margin-right: 4px; }
+.undo-pill { display: flex; padding: 2px 18px; }
+.undo-pill .undo-pill-btn {
+  margin-inline-start: auto; border: 0; background: transparent; color: var(--accent-2);
+  font-weight: 800; font-size: 12px; font-family: inherit; cursor: pointer;
+  padding: 4px 10px; border-radius: 9px;
+}
+.undo-pill .undo-pill-btn:hover { background: var(--accent-glow); }
 .m-meta .edited { font-style: italic; }
 .msgs.selecting .mrow .bubble { cursor: pointer; }
 .mrow.sel-selected .bubble { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: 0 6px 20px -4px var(--accent-glow); }
