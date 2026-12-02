@@ -1529,6 +1529,8 @@ document.addEventListener('click', e => {
 
 function clearUnread(id) {
   document.querySelectorAll(`.conv[data-chat-id="${id}"] .unread-pill`).forEach(el => el.remove());
+  document.querySelectorAll(`.conv[data-chat-id="${id}"]`).forEach(el => { el.dataset.unread = '0'; });
+  if (typeof bumpTitleBadge === 'function') bumpTitleBadge();
 }
 
 function setActiveConv(id) {
@@ -1617,6 +1619,7 @@ async function openChat(id, opts) {
   updateComposerSlot();
   renderSlowHint();
   renderAllMessages();
+  restoreSentQueue(currentChat);
   attachMore();
   api('/api/mark-read', { chat_id: currentChat });
   clearUnread(id);
@@ -1717,6 +1720,7 @@ function loadConvList() {
     const nn = document.getElementById('newNotesBtn');
     if (nn) nn.onclick = () => openNotes();
     setActiveConv(currentChat);
+    if (typeof bumpTitleBadge === 'function') bumpTitleBadge();
   });
 }
 
@@ -2441,6 +2445,13 @@ async function sendText(caption) {
 }
 
 const PENDING = new Map();
+const UNSENT_KEY = c => 'nakheyr.unsent.' + c;
+function queueLoad(c) { try { const q = JSON.parse(localStorage.getItem(UNSENT_KEY(c)) || '[]'); return Array.isArray(q) ? q : []; } catch (_) { return []; } }
+function queueWrite(c, arr) { try { localStorage.setItem(UNSENT_KEY(c), JSON.stringify(arr.slice(-50))); } catch (_) {} }
+function safeQueueBody(body) {
+  if ((body.msg_type === 'image' || body.msg_type === 'file') && !body.file_path) return { msg_type: 'text', content: body.content || '' };
+  return { ...body };
+}
 function failSend(body, item, chatId, text, err, keepDraft) {
   const pm = {
     id: -Date.now(),
@@ -2454,7 +2465,11 @@ function failSend(body, item, chatId, text, err, keepDraft) {
     failed: true,
     created_at: new Date().toISOString()
   };
-  PENDING.set(pm.id, { body, chatId });
+  const qbody = safeQueueBody(body);
+  const q = queueLoad(chatId);
+  q.push({ qid: String(pm.id), body: qbody });
+  queueWrite(chatId, q);
+  PENDING.set(pm.id, { body: qbody, chatId });
   if (currentChat === chatId) appendMsg(pm);
   else registerMessage(pm);
   if (keepDraft) flushDraftFor(chatId, text);
@@ -2467,6 +2482,7 @@ async function retryPending(tmpId) {
   let r = null;
   try { r = await api('/api/message/send', rec.body); } catch (_) { r = null; }
   if (r && r.ok) {
+    queueWrite(rec.chatId, queueLoad(rec.chatId).filter(x => x.qid !== String(tmpId)));
     const outer = document.getElementById('m' + tmpId);
     if (outer) outer.remove();
     if (currentChat === rec.chatId) {
@@ -2479,6 +2495,40 @@ async function retryPending(tmpId) {
     PENDING.set(tmpId, rec);
     toast(r && r.error ? r.error : 'خطای شبکه — ارسال نشد', 'error');
   }
+}
+function restoreSentQueue(chatId) {
+  const q = queueLoad(chatId);
+  if (!q.length) return;
+  q.forEach(it => {
+    const mid = -Math.abs(parseInt(it.qid, 10) || Date.now());
+    if (PENDING.has(mid)) return;
+    const pm = {
+      id: mid,
+      sender_id: window.ME.id,
+      msg_type: it.body.msg_type,
+      content: it.body.content || '',
+      file_path: it.body.file_path || '',
+      file_name: it.body.file_name || '',
+      reply_to: it.body.reply_to || null,
+      pending: true,
+      failed: true,
+      created_at: new Date().toISOString()
+    };
+    PENDING.set(mid, { body: it.body, chatId });
+    if (currentChat === chatId) appendMsg(pm);
+    else registerMessage(pm);
+    api('/api/message/send', it.body).then(r => {
+      if (!r || !r.ok) return;
+      queueWrite(chatId, queueLoad(chatId).filter(x => x.qid !== it.qid));
+      const outer = document.getElementById('m' + mid);
+      if (outer) outer.remove();
+      if (currentChat === chatId) {
+        if (r.wiped) wipeChatDom();
+        appendMsg(r.message);
+      }
+      refreshConvList();
+    }).catch(() => {});
+  });
 }
 
 function openReply(mid) {
@@ -5570,6 +5620,7 @@ if (CD.chat) {
   refreshConvList();
   setChatted(true);
   attachMore();
+  if (typeof restoreSentQueue === 'function' && CD.chat && CD.chat.id) restoreSentQueue(CD.chat.id);
 } else {
   refreshConvList();
 }
@@ -5629,11 +5680,45 @@ S.on('new_message', m => {
   if (m.chat_id === currentChat) {
     appendMsg(m);
     api('/api/mark-read', { chat_id: m.chat_id });
+    if (document.hidden) { notifySound(m.chat_id); bumpTitleBadge(); }
+    else notifySound(m.chat_id);
   } else {
     updateConvPreview(m);
     bumpUnread(m.chat_id);
+    notifySound(m.chat_id);
+    bumpTitleBadge();
   }
 });
+let _nfx = null;
+function notifySound(chatId) {
+  const conv = document.querySelector('.conv[data-chat-id="' + chatId + '"]');
+  if (conv && conv.dataset.muted === '1') return;
+  try {
+    if (!_nfx) _nfx = new (window.AudioContext || window.webkitAudioContext)();
+  } catch (_) { return; }
+  if (_nfx.state === 'suspended') { _nfx.resume().catch(() => {}); return; }
+  const t0 = _nfx.currentTime;
+  [[1568, 0], [2093, 0.09]].forEach(pair => {
+    const o = _nfx.createOscillator();
+    const g = _nfx.createGain();
+    o.type = 'sine';
+    o.frequency.value = pair[0];
+    g.gain.setValueAtTime(0.0001, t0 + pair[1]);
+    g.gain.exponentialRampToValueAtTime(0.12, t0 + pair[1] + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + pair[1] + 0.18);
+    o.connect(g);
+    g.connect(_nfx.destination);
+    o.start(t0 + pair[1]);
+    o.stop(t0 + pair[1] + 0.2);
+  });
+}
+document.addEventListener('pointerdown', () => { if (_nfx && _nfx.state === 'suspended') _nfx.resume().catch(() => {}); }, { passive: true });
+function bumpTitleBadge() {
+  let n = 0;
+  document.querySelectorAll('.conv[data-unread]').forEach(el => { n += parseInt(el.dataset.unread || '0', 10) || 0; });
+  const base = document.title.replace(/^\(\d+\)\s*/, '');
+  document.title = n > 0 ? '(' + n + ') ' + base : base;
+}
 
 function bumpUnread(chatId) {
   const el = document.querySelector('.conv[data-chat-id="' + chatId + '"]');
