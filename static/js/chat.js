@@ -3182,11 +3182,53 @@ function apItemIcon(f) {
     : f.kind === 'gif' ? (f.vid ? bi('camera-reels') : '')
     : f.kind === 'audio' ? bi('headphones') : bi(fileIcon(f.name));
 }
+function attachModalOpen() {
+  const el = document.getElementById('attachModal');
+  return !!(el && el.classList.contains('show'));
+}
+function moveAttachRows(toModal) {
+  const pv = document.getElementById('attachPreview');
+  const box = document.getElementById('attachFiles');
+  const from = toModal ? pv : box;
+  const to = toModal ? box : pv;
+  if (!from || !to) return;
+  to.innerHTML = '';
+  while (from.firstChild) to.appendChild(from.firstChild);
+}
+function openAttachModal() {
+  if (!currentChat || !pendingFiles.length || attachModalOpen()) return;
+  const input = document.getElementById('msgInput');
+  const cap = document.getElementById('attachCaption');
+  cap.value = input.value;
+  input.value = '';
+  input.style.height = 'auto';
+  updateComposerSlot();
+  moveAttachRows(true);
+  openModal('attachModal');
+  setTimeout(() => { cap.focus(); cap.setSelectionRange(cap.value.length, cap.value.length); }, 240);
+}
+function closeAttachModal(sent) {
+  const cap = document.getElementById('attachCaption');
+  const text = cap.value.trim();
+  if (!sent && text) {
+    const input = document.getElementById('msgInput');
+    if (!input.value) {
+      input.value = text;
+      updateComposerSlot();
+    }
+  }
+  cap.value = '';
+  moveAttachRows(false);
+  closeModal('attachModal');
+  return text;
+}
+
 function renderAttachPreview() {
   const pv = document.getElementById('attachPreview');
   const c = document.querySelector('.composer');
   if (c) c.classList.remove('recording');
   if (recState) { renderRecBar(); return; }
+  if (attachModalOpen() && !pendingFiles.length) { closeAttachModal(false); return; }
   if (!pendingFiles.length) {
     pv.classList.remove('show');
     pv.innerHTML = '';
@@ -3235,6 +3277,7 @@ function renderAttachPreview() {
   }).join('');
   pv.innerHTML = rows;
   pv.classList.add('show');
+  if (attachModalOpen()) moveAttachRows(true);
 }
 
 function pseudoPeaks(seed, n) {
@@ -3689,9 +3732,22 @@ document.getElementById('msgInput').addEventListener('paste', e => {
   for (const it of items) {
     if (it.kind === 'file') {
       const f = it.getAsFile();
-      if (f) { e.preventDefault(); handleFiles(f); return; }
+      if (f) { e.preventDefault(); handleFiles(f); openAttachModal(); return; }
     }
   }
+});
+
+document.getElementById('attachClose').addEventListener('click', () => closeAttachModal(false));
+document.getElementById('attachBack').addEventListener('click', () => closeAttachModal(false));
+document.getElementById('attachSend').addEventListener('click', () => {
+  if (pendingFiles.some(f => f.status === 'uploading')) { toast('صبر کن تا آپلود تموم شه', 'error'); return; }
+  if (!pendingFiles.some(f => f.status === 'ready')) return;
+  const cap = document.getElementById('attachCaption').value;
+  closeAttachModal(true);
+  sendText(cap.trim());
+});
+document.getElementById('attachModal').addEventListener('click', e => {
+  if (e.target === e.currentTarget) closeAttachModal(false);
 });
 
 function startVoiceRec() {

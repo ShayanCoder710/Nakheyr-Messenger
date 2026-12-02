@@ -158,6 +158,21 @@
   </main>
 </div>
 
+<div class="modal" id="attachModal">
+  <div class="box attach-box">
+    <div class="attach-head">
+      <h3>توضیح پیام</h3>
+      <button type="button" class="modal-x" id="attachClose" title="بستن">{{ bi('x-lg') }}</button>
+    </div>
+    <div class="attach-files" id="attachFiles"></div>
+    <textarea class="attach-cap" id="attachCaption" rows="2" placeholder="زیر این فایل‌ها و عکس‌ها یک متن بنویس…"></textarea>
+    <div class="row">
+      <button class="btn ghost" id="attachBack">بازگشت</button>
+      <button class="btn primary" id="attachSend">{{ bi('send-fill') }} ارسال</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="newGroupModal">
   <div class="box">
     <h3>گروه جدید</h3>
