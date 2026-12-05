@@ -2372,6 +2372,9 @@ document.addEventListener('click', e => {
 });
 
 let sending = false;
+function newCid() {
+  try { return crypto.randomUUID(); } catch (_) { return Date.now().toString(36) + Math.random().toString(36).slice(2, 12); }
+}
 async function sendText(caption) {
   if (sending || !currentChat) return;
   const chatId = currentChat;
@@ -2397,6 +2400,7 @@ async function sendText(caption) {
     body.msg_type = 'text';
   }
   if (pendingReply) body.reply_to = pendingReply.id;
+  body.client_msg_id = newCid();
   try {
     const r = await api('/api/message/send', body);
     if (r.ok) {

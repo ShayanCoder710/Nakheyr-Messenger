@@ -223,6 +223,7 @@ class Message(db.Model):
     fwd_from_id = db.Column(db.Integer, nullable=True)
     fwd_from_name = db.Column(db.String(60), default='')
     buttons = db.Column(db.Text, default='')
+    client_msg_id = db.Column(db.String(40), nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     def react_dict(self):

@@ -133,6 +133,7 @@ def _ensure_columns():
         ('users', 'is_bot', "BOOLEAN NOT NULL DEFAULT 0"),
         ('messages', 'buttons', "TEXT NULL"),
         ('bots', 'commands', "TEXT NULL"),
+        ('messages', 'client_msg_id', "VARCHAR(40) NULL"),
     ]
     with db.engine.connect() as conn:
         for table, col, coldef in spec:

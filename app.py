@@ -519,7 +519,6 @@ def post_system_message(chat, actor, text):
     db.session.add(m)
     db.session.commit()
     payload = m.to_dict(actor.id)
-    socketio.emit('new_message', payload, room=f'user:{actor.id}')
     for mid in chat_member_ids(chat.id):
         if mid != actor.id:
             socketio.emit('new_message', payload, room=f'user:{mid}')
@@ -839,6 +838,15 @@ def api_send_message():
         return jsonify(ok=True, message=payload, wiped=True, count=len(wiped))
     file_path = data.get('file_path') or ''
     file_name = (data.get('file_name') or '')[:160]
+    client_msg_id = (data.get('client_msg_id') or '').strip()
+    if client_msg_id and len(client_msg_id) > 40:
+        client_msg_id = client_msg_id[:40]
+    if client_msg_id:
+        dup = Message.query.filter_by(chat_id=chat.id, sender_id=user.id, client_msg_id=client_msg_id).first()
+        if dup and not dup.deleted:
+            payload = dup.to_dict(user.id)
+            _attach_polls_to_messages([payload], user)
+            return jsonify(ok=True, message=payload, deduped=True)
     if msg_type == 'text' and not content:
         return jsonify(ok=False, error='پیام خالی')
     if msg_type != 'text':
@@ -850,7 +858,7 @@ def api_send_message():
             return jsonify(ok=False, error='فایل پیدا نشد')
     m = Message(chat_id=chat.id, sender_id=user.id, msg_type=msg_type,
                 content=content, file_name=file_name, file_path=file_path,
-                reply_to=data.get('reply_to') or None)
+                reply_to=data.get('reply_to') or None, client_msg_id=client_msg_id or None)
     db.session.add(m)
     if chat.slow_mode and member and not user.is_admin and role not in ('owner', 'admin'):
         member.slow_mode_last = datetime.utcnow()
@@ -858,7 +866,6 @@ def api_send_message():
     _enqueue_bot_updates(chat, user.id, m.to_dict(None))
     payload = m.to_dict(user.id)
     _attach_polls_to_messages([payload], user)
-    socketio.emit('new_message', payload, room=f'user:{user.id}')
     for mid in chat_member_ids(chat.id):
         if mid != user.id:
             socketio.emit('new_message', payload, room=f'user:{mid}')
@@ -1116,7 +1123,6 @@ def api_restore_message():
 def _emit_new_message(m):
     payload = m.to_dict(m.sender_id)
     _attach_polls_to_messages([payload], m.sender_id)
-    socketio.emit('new_message', payload, room=f'user:{m.sender_id}')
     for mid in chat_member_ids(m.chat_id):
         if mid != m.sender_id:
             socketio.emit('new_message', payload, room=f'user:{mid}')
@@ -2001,7 +2007,6 @@ def api_poll_create():
 
     payload = m.to_dict(user.id)
     payload['poll'] = poll.to_dict(user.id)
-    socketio.emit('new_message', payload, room=f'user:{user.id}')
     for mid in chat_member_ids(chat.id):
         if mid != user.id:
             socketio.emit('new_message', payload, room=f'user:{mid}')
@@ -2432,12 +2437,11 @@ def _deliver_due_schedules():
             payload = msg.to_dict(user.id)
             _attach_polls_to_messages([payload], user)
             _enqueue_bot_updates(chat, user.id, payload)
-            socketio.emit('new_message', payload, room=f'user:{user.id}')
             for mid in chat_member_ids(chat.id):
                 if mid != user.id:
                     socketio.emit('new_message', payload, room=f'user:{mid}')
             socketio.emit('schedule_update', {'action': 'delivered', 'chat_id': chat.id, 'id': s.id},
-                         room=f'user:{user.id}')
+                     room=f'user:{user.id}')
         except Exception:
             db.session.rollback()
             s.status = 'failed'
